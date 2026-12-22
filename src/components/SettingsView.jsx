@@ -1,7 +1,16 @@
 import { useState } from 'react';
+import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, arrayMove, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import MoveRow from './MoveRow.jsx';
 import { createMoveName } from '../utils/names.js';
 import { getBeatenMoves } from '../utils/rules.js';
+
+let nextId = 1;
+
+function createItem(name) {
+    return { id: nextId++, name };
+}
 
 function findError(names) {
     const trimmed = names.map((name) => name.trim());
@@ -18,27 +27,29 @@ function findError(names) {
 }
 
 function SettingsView({ moves, onSave, onCancel }) {
-    const [names, setNames] = useState(moves);
-    const [dragIndex, setDragIndex] = useState(null);
+    const [items, setItems] = useState(() => moves.map(createItem));
+    const sensors = useSensors(
+        useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+        useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
+    );
+    const names = items.map((item) => item.name);
     const error = findError(names);
     function addMove() {
-        setNames([...names, createMoveName(names)]);
+        setItems([...items, createItem(createMoveName(names))]);
     }
-    function removeMove(index) {
-        setNames(names.filter((_, i) => i !== index));
+    function removeMove(id) {
+        setItems(items.filter((item) => item.id !== id));
     }
-    function renameMove(index, value) {
-        setNames(names.map((name, i) => (i === index ? value : name)));
+    function renameMove(id, value) {
+        setItems(items.map((item) => (item.id === id ? { ...item, name: value } : item)));
     }
-    function dropMove(targetIndex) {
-        if (dragIndex === null || dragIndex === targetIndex) {
+    function handleDragEnd({ active, over }) {
+        if (!over || active.id === over.id) {
             return;
         }
-        const reordered = [...names];
-        const [moved] = reordered.splice(dragIndex, 1);
-        reordered.splice(targetIndex, 0, moved);
-        setNames(reordered);
-        setDragIndex(null);
+        const oldIndex = items.findIndex((item) => item.id === active.id);
+        const newIndex = items.findIndex((item) => item.id === over.id);
+        setItems(arrayMove(items, oldIndex, newIndex));
     }
     return (
         <div className="row justify-content-center">
@@ -50,22 +61,27 @@ function SettingsView({ moves, onSave, onCancel }) {
                             Drag moves to change the order. Each move beats the moves right above it (half of the others)
                             and loses to the moves below it. The list is a circle: the last move beats the first one.
                         </p>
-                        <ul className="list-group mb-3">
-                            {names.map((name, index) => (
-                                <MoveRow
-                                    key={index}
-                                    name={name}
-                                    beats={error ? [] : getBeatenMoves(names, index)}
-                                    canRemove={names.length > 1}
-                                    isDragged={dragIndex === index}
-                                    onChange={(value) => renameMove(index, value)}
-                                    onRemove={() => removeMove(index)}
-                                    onDragStart={() => setDragIndex(index)}
-                                    onDragEnd={() => setDragIndex(null)}
-                                    onDrop={() => dropMove(index)}
-                                />
-                            ))}
-                        </ul>
+                        <DndContext
+                            sensors={sensors}
+                            collisionDetection={closestCenter}
+                            modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+                            onDragEnd={handleDragEnd}
+                        >
+                            <SortableContext items={items} strategy={verticalListSortingStrategy}>
+                                <ul className="list-group mb-3">
+                                    {items.map((item, index) => (
+                                        <MoveRow
+                                            key={item.id}
+                                            id={item.id}
+                                            name={item.name}
+                                            beats={error ? [] : getBeatenMoves(names, index)}
+                                            onChange={(value) => renameMove(item.id, value)}
+                                            onRemove={() => removeMove(item.id)}
+                                        />
+                                    ))}
+                                </ul>
+                            </SortableContext>
+                        </DndContext>
                         <button className="btn btn-outline-light mb-3" onClick={addMove}>
                             + Add move
                         </button>
